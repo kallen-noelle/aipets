@@ -9,7 +9,7 @@ import { useState } from 'react'
 
 import { activeProvider } from '@/config/domains/providers'
 import { useModelsStore } from '@/config/domains/models'
-import { listModels } from '@/config/provider-health'
+import { listModels } from '@/llm/provider-health'
 import { InstanceManager } from '@/ui/components/instance-manager'
 import { SettingRow, SettingSection } from '@/ui/components/setting-section'
 import { Button } from '@/ui/components/ui/button'

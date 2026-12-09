@@ -1,10 +1,11 @@
 /**
- * 提供商凭据读取。
+ * 提供商解析。
  *
- * 语音与图像模块共用，避免各自重复拼装接口地址。
+ * 语音、图像与对话模块共用：把 id 解析成真正可用的提供商对象，
+ * 具体怎么拼请求交给协议适配器。
  */
 
-import { activeProvider, useProvidersStore } from './domains/providers'
+import { activeProvider, useProvidersStore, type Provider } from './domains/providers'
 
 export class MissingProviderError extends Error {
   constructor(message: string) {
@@ -13,20 +14,15 @@ export class MissingProviderError extends Error {
   }
 }
 
-export interface ProviderCredentials {
-  baseUrl: string
-  apiKey: string
-}
-
-/** 读取提供商凭据。传 id 时取指定提供商，否则取激活项。 */
-export function providerCredentials(providerId?: string): ProviderCredentials {
+/** 取指定提供商；不传 id 时取当前激活项。 */
+export function resolveProvider(providerId?: string): Provider {
   const provider = providerId
     ? useProvidersStore.getState().items.find(item => item.id === providerId)
     : activeProvider()
   if (!provider)
     throw new MissingProviderError('尚未选择模型提供商')
-  if (!provider.apiKey)
-    throw new MissingProviderError('提供商缺少 API Key')
+  if (!provider.baseUrl)
+    throw new MissingProviderError('提供商缺少接口地址')
 
-  return { baseUrl: provider.baseUrl.replace(/\/+$/, ''), apiKey: provider.apiKey }
+  return provider
 }

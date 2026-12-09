@@ -8,6 +8,8 @@ import { useState } from 'react'
 import { Link, useNavigate } from 'react-router'
 
 import {
+  createCustomProvider,
+  providerReady,
   providerTaskGroups,
   useProvidersStore,
   type ProviderCapability,
@@ -70,11 +72,19 @@ export function ProvidersPage() {
       baseUrl: preset.baseUrl,
       apiKey: '',
       capabilities: preset.capabilities,
+      adapter: preset.adapter,
     })
     navigate(`/settings/providers/${id}`)
   }
 
   const filtered = items.filter(item => item.capabilities.includes(group))
+
+  /** 自定义供应商先建一条空记录，再进详情页填地址与 Key。 */
+  const addCustom = () => {
+    const provider = createCustomProvider(group)
+    upsert(provider)
+    navigate(`/settings/providers/${provider.id}`)
+  }
 
   return (
     <div className="max-w-2xl">
@@ -92,7 +102,12 @@ export function ProvidersPage() {
       </div>
 
       <SettingSection title="内置提供商" description="地址与用途已内置，点开补 Key 即可。">
-        <ProviderPresetPicker capability={group} providers={items} onOpen={openPreset} />
+        <ProviderPresetPicker
+          capability={group}
+          providers={items}
+          onOpen={openPreset}
+          onCustom={addCustom}
+        />
       </SettingSection>
 
       <SettingSection title="已保存" description="按用途分别启用，对话与语音可以各用一家。">
@@ -106,7 +121,7 @@ export function ProvidersPage() {
                     {provider.id === activeByGroup[group]
                       ? <span className="text-xs text-primary">{groupLabel(group)}使用中</span>
                       : null}
-                    {provider.apiKey
+                    {providerReady(provider)
                       ? (
                           <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] text-emerald-600">
                             已配置

@@ -15,7 +15,7 @@ import { loadCharactersCatalog } from '@/character/catalog'
 import type { CharacterDefinition } from '@/character/types'
 import { useCharacterStore } from '@/config/domains/character'
 import { useModelsStore } from '@/config/domains/models'
-import { useProvidersStore } from '@/config/domains/providers'
+import { providerReady, useProvidersStore } from '@/config/domains/providers'
 import { useSessionsStore } from '@/config/domains/sessions'
 import { useSpeechStore } from '@/config/domains/speech'
 import { hasStickers, stickerSource, useStickersStore } from '@/config/domains/stickers'
@@ -94,7 +94,7 @@ export function ChatPanel({ onBackToPet, onClose }: ChatPanelProps) {
   const scopedSessions = sessions.filter(session => session.instanceId === instanceId)
   const active = scopedSessions.find(session => session.id === activeId) ?? scopedSessions[0]
   const provider = providers.find(item => item.id === activeProviderId) ?? providers[0]
-  const ready = Boolean(provider?.apiKey) && Boolean(model)
+  const ready = provider ? providerReady(provider) && Boolean(model) : false
 
   const openSettings = () => {
     if (bridge) {
