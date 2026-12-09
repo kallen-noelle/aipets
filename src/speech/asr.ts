@@ -1,17 +1,18 @@
 /**
  * 录音与转写。
  *
- * 录音走 MediaRecorder，转写走 OpenAI 兼容的 `/audio/transcriptions`。
+ * 录音走 MediaRecorder，转写交给当前提供商协议的适配器：
+ * OpenAI 兼容协议有专门的转写接口，其他协议只支持用对话模型转写。
  */
 
-import axios from 'axios'
 import { HumanMessage, SystemMessage } from 'langchain'
 
 import { useDesktopPreferencesStore } from '@/config/domains/desktop'
 import { useHearingStore } from '@/config/domains/hearing'
 import { transcriptionProvider } from '@/config/domains/providers'
 import { useSpeechStore } from '@/config/domains/speech'
-import { providerCredentials } from '@/config/provider-access'
+import { resolveProvider } from '@/config/provider-access'
+import { adapterFor } from '@/llm/adapters'
 import { createChatModel } from '@/llm/client'
 
 /** 一次录音会话。 */
@@ -71,23 +72,19 @@ export class Recorder {
 
 /** 把录音转成文字。 */
 export async function transcribe(audio: Blob): Promise<string> {
-  const hearing = useHearingStore.getState()
-  const { baseUrl, apiKey } = providerCredentials(transcriptionProvider()?.id)
+  const provider = resolveProvider(transcriptionProvider()?.id)
+  const adapter = adapterFor(provider)
+  if (!adapter.transcribe)
+    throw new Error(`「${provider.label}」的协议不支持转写`)
 
-  const form = new FormData()
-  form.append('file', audio, 'speech.webm')
-  form.append('model', hearing.transcriberModel || 'whisper-1')
+  const { transcriberModel } = useHearingStore.getState()
+  const text = await adapter.transcribe({
+    provider,
+    audio,
+    model: transcriberModel || 'whisper-1',
+  })
 
-  const response = await axios.post<{ text?: string }>(
-    `${baseUrl}/audio/transcriptions`,
-    form,
-    {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      timeout: 30_000,
-    },
-  )
-
-  return rephraseTranscript(response.data.text?.trim() ?? '')
+  return rephraseTranscript(text)
 }
 
 /**
@@ -96,33 +93,18 @@ export async function transcribe(audio: Blob): Promise<string> {
  * omni 模型没有 `/audio/transcriptions` 接口，改为把音频放进聊天消息。
  */
 export async function transcribeWithOmni(audio: Blob): Promise<string> {
-  const hearing = useHearingStore.getState()
-  const { baseUrl, apiKey } = providerCredentials(transcriptionProvider()?.id)
-  const model = hearing.transcriberModel.trim() || 'qwen3.8-omni-flash'
-  const data = await toWavBase64(audio)
+  const provider = resolveProvider(transcriptionProvider()?.id)
+  const adapter = adapterFor(provider)
+  if (!adapter.transcribeViaChat)
+    throw new Error(`「${provider.label}」的协议不支持用对话模型转写`)
 
-  const response = await axios.post<{
-    choices?: Array<{ message?: { content?: string } }>
-  }>(
-    `${baseUrl}/chat/completions`,
-    {
-      model,
-      messages: [
-        { role: 'system', content: '你是转写引擎。只输出音频里的文字，不要解释。' },
-        {
-          role: 'user',
-          content: [{ type: 'input_audio', input_audio: { data: `data:audio/wav;base64,${data}` } }],
-        },
-      ],
-      stream: false,
-    },
-    {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      timeout: 30_000,
-    },
-  )
+  const { transcriberModel } = useHearingStore.getState()
+  const text = await adapter.transcribeViaChat({
+    provider,
+    audio,
+    model: transcriberModel.trim() || 'qwen3.8-omni-flash',
+  })
 
-  const text = response.data.choices?.[0]?.message?.content?.trim() ?? ''
   return rephraseTranscript(text)
 }
 
@@ -150,59 +132,4 @@ async function rephraseTranscript(text: string): Promise<string> {
     console.warn('[aipets] 转写改写失败', error)
     return text
   }
-}
-
-/** 把录音解码成单声道 WAV 的 base64。 */
-async function toWavBase64(blob: Blob): Promise<string> {
-  const context = new AudioContext()
-  try {
-    const buffer = await context.decodeAudioData(await blob.arrayBuffer())
-    return bytesToBase64(encodeWav(buffer.getChannelData(0), buffer.sampleRate))
-  }
-  finally {
-    await context.close()
-  }
-}
-
-/** 编码 16 位单声道 PCM WAV。 */
-function encodeWav(samples: Float32Array, sampleRate: number): Uint8Array {
-  const bytes = new Uint8Array(44 + samples.length * 2)
-  const view = new DataView(bytes.buffer)
-
-  const writeText = (offset: number, text: string) => {
-    for (let index = 0; index < text.length; index++)
-      view.setUint8(offset + index, text.charCodeAt(index))
-  }
-
-  writeText(0, 'RIFF')
-  view.setUint32(4, 36 + samples.length * 2, true)
-  writeText(8, 'WAVE')
-  writeText(12, 'fmt ')
-  view.setUint32(16, 16, true)
-  view.setUint16(20, 1, true)
-  view.setUint16(22, 1, true)
-  view.setUint32(24, sampleRate, true)
-  view.setUint32(28, sampleRate * 2, true)
-  view.setUint16(32, 2, true)
-  view.setUint16(34, 16, true)
-  writeText(36, 'data')
-  view.setUint32(40, samples.length * 2, true)
-
-  let offset = 44
-  for (const sample of samples) {
-    const clamped = Math.max(-1, Math.min(1, sample))
-    // 负值取满量程，正值少一位，避免溢出。
-    view.setInt16(offset, clamped < 0 ? clamped * 0x8000 : clamped * 0x7FFF, true)
-    offset += 2
-  }
-
-  return bytes
-}
-
-function bytesToBase64(bytes: Uint8Array): string {
-  let binary = ''
-  for (const byte of bytes)
-    binary += String.fromCharCode(byte)
-
-  return btoa(binary)
 }

@@ -4,7 +4,7 @@
  * 只读汇总，给出当前配置的一句话状态，方便确认链路是否配好。
  */
 
-import { useProvidersStore } from '@/config/domains/providers'
+import { providerReady, useProvidersStore } from '@/config/domains/providers'
 import { useCharacterStore } from '@/config/domains/character'
 import { useChatConfigStore } from '@/config/domains/chat'
 import { useMemoryStore } from '@/config/domains/memory'
@@ -21,7 +21,7 @@ export function OverviewPage() {
   const temperature = useChatConfigStore(state => state.temperature)
   const memoryCount = useMemoryStore(state => state.entries.length)
 
-  const ready = Boolean(provider?.apiKey) && Boolean(model)
+  const ready = (provider ? providerReady(provider) : false) && Boolean(model)
 
   return (
     <div className="max-w-2xl">

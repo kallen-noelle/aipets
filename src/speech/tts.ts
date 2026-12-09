@@ -5,12 +5,11 @@
  * 接口失败或环境不支持时退回系统语音，保证开着朗读就一定有声音。
  */
 
-import axios from 'axios'
-
 import { useModelsStore } from '@/config/domains/models'
 import { speechProvider } from '@/config/domains/providers'
 import { useSpeechStore } from '@/config/domains/speech'
-import { providerCredentials } from '@/config/provider-access'
+import { resolveProvider } from '@/config/provider-access'
+import { adapterFor } from '@/llm/adapters'
 
 export class SpeechConfigError extends Error {
   constructor(message: string) {
@@ -34,20 +33,18 @@ export function listLocalVoices(): SpeechSynthesisVoice[] {
 
 /** 合成语音，返回音频二进制。传 providerId 时用指定提供商试听。 */
 export async function synthesize(text: string, providerId?: string): Promise<Blob> {
-  const { baseUrl, apiKey } = providerCredentials(providerId ?? speechProvider()?.id)
+  const provider = resolveProvider(providerId ?? speechProvider()?.id)
+  const adapter = adapterFor(provider)
+  if (!adapter.synthesize)
+    throw new SpeechConfigError(`「${provider.label}」的协议不支持语音合成`)
+
   const { voice, model } = useSpeechStore.getState()
-
-  const response = await axios.post(
-    `${baseUrl}/audio/speech`,
-    { model: model || useModelsStore.getState().selected, voice, input: text, response_format: 'mp3' },
-    {
-      headers: { Authorization: `Bearer ${apiKey}` },
-      responseType: 'blob',
-      timeout: 30_000,
-    },
-  )
-
-  return response.data as Blob
+  return adapter.synthesize({
+    provider,
+    text,
+    voice,
+    model: model || useModelsStore.getState().selected || '',
+  })
 }
 
 /** 用系统语音朗读，返回停止函数。 */
